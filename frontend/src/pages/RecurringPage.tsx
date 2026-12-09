@@ -2,9 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { Repeat, Plus, Play, Pause, Trash2, Calendar } from 'lucide-react';
 import api from '../services/api';
 import { RecurringTransaction, Account, Category } from '../types';
-import { formatINR, formatDate } from '../utils/formatters';
+import { formatINR, formatDate, getTodayDateInputValue } from '../utils/formatters';
+import { useOutletContext } from 'react-router-dom';
 
 export const RecurringPage: React.FC = () => {
+  const outletContext = useOutletContext<{ refreshKey?: number } | undefined>();
+  const refreshKey = outletContext?.refreshKey ?? 0;
+
   const [items, setItems] = useState<RecurringTransaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -18,12 +22,12 @@ export const RecurringPage: React.FC = () => {
   const [frequency, setFrequency] = useState<'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'>('MONTHLY');
   const [accountId, setAccountId] = useState<number | ''>('');
   const [categoryId, setCategoryId] = useState<number | ''>('');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(getTodayDateInputValue());
 
   useEffect(() => {
     fetchRecurring();
     fetchAccountsAndCategories();
-  }, []);
+  }, [refreshKey]);
 
   const fetchRecurring = async () => {
     try {
@@ -216,7 +220,10 @@ export const RecurringPage: React.FC = () => {
                   <label className="block text-xs font-medium text-slate-500 mb-1">Type</label>
                   <select
                     value={type}
-                    onChange={(e: any) => setType(e.target.value)}
+                    onChange={(e: any) => {
+                      setType(e.target.value);
+                      setCategoryId('');
+                    }}
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   >
                     <option value="EXPENSE">Expense</option>
@@ -274,7 +281,7 @@ export const RecurringPage: React.FC = () => {
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   >
                     <option value="">Select Category</option>
-                    {categories.map((cat) => (
+                    {categories.filter((cat) => cat.type === type).map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.name}
                       </option>

@@ -8,9 +8,10 @@ import { Link } from 'react-router-dom';
 interface NavbarProps {
   onOpenMobileMenu: () => void;
   onOpenQuickAdd?: () => void;
+  refreshKey?: number;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, onOpenQuickAdd }) => {
+export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, onOpenQuickAdd, refreshKey = 0 }) => {
   const { theme, toggleTheme } = useTheme();
   const { user } = useAuth();
   const [unreadCount, setUnreadCount] = useState<number>(0);
@@ -29,7 +30,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileMenu, onOpenQuickAdd
     fetchUnread();
     const interval = setInterval(fetchUnread, 30000);
     return () => clearInterval(interval);
-  }, []);
+  }, [refreshKey]);
 
   return (
     <header className="h-16 bg-white/80 dark:bg-navy-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">

@@ -3,6 +3,7 @@ package com.fintrack.controller;
 import com.fintrack.dto.ApiResponse;
 import com.fintrack.dto.transaction.TransactionRequest;
 import com.fintrack.dto.transaction.TransactionResponse;
+import com.fintrack.dto.transaction.TransactionSummaryResponse;
 import com.fintrack.entity.Transaction;
 import com.fintrack.security.UserPrincipal;
 import com.fintrack.service.TransactionService;
@@ -40,6 +41,21 @@ public class TransactionController {
         Page<TransactionResponse> result = transactionService.getTransactions(
                 principal.getId(), type, categoryId, accountId, startDate, endDate, search, page, size, sortBy, sortDir);
         return ResponseEntity.ok(ApiResponse.success(result));
+    }
+
+    @GetMapping("/summary")
+    public ResponseEntity<ApiResponse<TransactionSummaryResponse>> getTransactionSummary(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Transaction.TransactionType type,
+            @RequestParam(required = false) Long categoryId,
+            @RequestParam(required = false) Long accountId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(required = false) String search) {
+
+        TransactionSummaryResponse summary = transactionService.getTransactionSummary(
+                principal.getId(), type, categoryId, accountId, startDate, endDate, search);
+        return ResponseEntity.ok(ApiResponse.success(summary));
     }
 
     @GetMapping("/{id}")

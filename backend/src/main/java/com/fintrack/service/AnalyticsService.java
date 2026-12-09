@@ -255,6 +255,7 @@ public class AnalyticsService {
                 .build();
     }
 
+    @Transactional(readOnly = true)
     public byte[] exportTransactionsCsv(Long userId, LocalDate startDate, LocalDate endDate) throws IOException {
         if (startDate == null) startDate = LocalDate.now().minusMonths(3);
         if (endDate == null) endDate = LocalDate.now();

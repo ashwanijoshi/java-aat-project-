@@ -7,7 +7,9 @@ import com.fintrack.entity.Account;
 import com.fintrack.entity.Category;
 import com.fintrack.entity.Notification;
 import com.fintrack.entity.RecurringTransaction;
+import com.fintrack.entity.Transaction;
 import com.fintrack.entity.User;
+import com.fintrack.exception.BadRequestException;
 import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.repository.AccountRepository;
 import com.fintrack.repository.CategoryRepository;
@@ -47,16 +49,35 @@ public class RecurringTransactionService {
 
     @Transactional
     public RecurringTransactionResponse createRecurring(Long userId, RecurringTransactionRequest request) {
+        if (request.getType() == Transaction.TransactionType.TRANSFER) {
+            throw new BadRequestException("Recurring transfers are not supported; please select Income or Expense");
+        }
+        if (request.getEndDate() != null && request.getEndDate().isBefore(request.getStartDate())) {
+            throw new BadRequestException("End date cannot be before start date");
+        }
+
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         Account account = accountRepository.findByIdAndUserId(request.getAccountId(), userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Account not found"));
+        if (!account.isActive()) {
+            throw new BadRequestException("Account '" + account.getName() + "' is inactive");
+        }
 
         Category category = null;
         if (request.getCategoryId() != null) {
             category = categoryRepository.findById(request.getCategoryId())
                     .orElseThrow(() -> new ResourceNotFoundException("Category not found"));
+            if (category.getUser() != null && !category.getUser().getId().equals(userId)) {
+                throw new ResourceNotFoundException("Category not found");
+            }
+            if (request.getType() == Transaction.TransactionType.EXPENSE && category.getType() != Category.CategoryType.EXPENSE) {
+                throw new BadRequestException("Selected category '" + category.getName() + "' is not an expense category");
+            }
+            if (request.getType() == Transaction.TransactionType.INCOME && category.getType() != Category.CategoryType.INCOME) {
+                throw new BadRequestException("Selected category '" + category.getName() + "' is not an income category");
+            }
         }
 
         RecurringTransaction rec = RecurringTransaction.builder()
@@ -120,7 +141,11 @@ public class RecurringTransactionService {
                 transactionService.createTransaction(rec.getUser().getId(), txRequest);
 
                 rec.setLastExecutionDate(today);
-                rec.setNextExecutionDate(calculateNextDate(today, rec.getFrequency()));
+                LocalDate nextDate = calculateNextDate(rec.getNextExecutionDate(), rec.getFrequency());
+                while (!nextDate.isAfter(today)) {
+                    nextDate = calculateNextDate(nextDate, rec.getFrequency());
+                }
+                rec.setNextExecutionDate(nextDate);
                 recurringRepository.save(rec);
 
                 notificationService.createNotification(

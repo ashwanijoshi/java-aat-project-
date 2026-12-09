@@ -1,29 +1,34 @@
 import React, { useState, useEffect } from 'react';
 import { X, ArrowDownRight, ArrowUpRight, Repeat } from 'lucide-react';
 import api from '../../services/api';
-import { Account, Category } from '../../types';
+import { Account, Category, Transaction } from '../../types';
+import { formatINR, getTodayDateInputValue } from '../../utils/formatters';
 
 interface QuickTransactionModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
   defaultType?: 'INCOME' | 'EXPENSE' | 'TRANSFER';
+  initialTransaction?: Transaction | null;
 }
 
 export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
-  defaultType = 'EXPENSE'
+  defaultType = 'EXPENSE',
+  initialTransaction = null
 }) => {
+  const isEditing = Boolean(initialTransaction);
+
   const [type, setType] = useState<'INCOME' | 'EXPENSE' | 'TRANSFER'>(defaultType);
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [accountId, setAccountId] = useState<number | ''>('');
   const [toAccountId, setToAccountId] = useState<number | ''>('');
   const [categoryId, setCategoryId] = useState<number | ''>('');
-  const [transactionDate, setTransactionDate] = useState(new Date().toISOString().split('T')[0]);
-  const [paymentMethod, setPaymentMethod] = useState('UPI');
+  const [transactionDate, setTransactionDate] = useState(getTodayDateInputValue());
+  const [paymentMethod, setPaymentMethod] = useState<Transaction['paymentMethod']>('UPI');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,11 +37,30 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
   const [categories, setCategories] = useState<Category[]>([]);
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    setError(null);
+    if (initialTransaction) {
+      setType(initialTransaction.type);
+      setTitle(initialTransaction.title || '');
+      setAmount(String(initialTransaction.amount ?? ''));
+      setAccountId(initialTransaction.accountId || '');
+      setToAccountId(initialTransaction.toAccountId || '');
+      setCategoryId(initialTransaction.categoryId || '');
+      setTransactionDate(initialTransaction.transactionDate || getTodayDateInputValue());
+      setPaymentMethod(initialTransaction.paymentMethod || 'UPI');
+      setNotes(initialTransaction.notes || '');
+    } else {
       setType(defaultType);
-      fetchFormData();
+      setTitle('');
+      setAmount('');
+      setToAccountId('');
+      setCategoryId('');
+      setTransactionDate(getTodayDateInputValue());
+      setPaymentMethod('UPI');
+      setNotes('');
     }
-  }, [isOpen, defaultType]);
+    fetchFormData();
+  }, [isOpen, defaultType, initialTransaction]);
 
   const fetchFormData = async () => {
     try {
@@ -46,7 +70,9 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
       ]);
       if (accRes.success) {
         setAccounts(accRes.data);
-        if (accRes.data.length > 0) setAccountId(accRes.data[0].id);
+        if (!initialTransaction && accRes.data.length > 0) {
+          setAccountId(accRes.data[0].id);
+        }
       }
       if (catRes.success) {
         setCategories(catRes.data);
@@ -56,41 +82,64 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
     }
   };
 
+  const handleTypeChange = (nextType: 'INCOME' | 'EXPENSE' | 'TRANSFER') => {
+    if (nextType === type) return;
+    setType(nextType);
+    setCategoryId('');
+    if (nextType !== 'TRANSFER') {
+      setToAccountId('');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!amount || parseFloat(amount) <= 0) {
-      setError('Please enter a valid amount');
+
+    const parsedAmount = parseFloat(amount);
+    if (!amount || isNaN(parsedAmount) || parsedAmount <= 0) {
+      setError('Please enter a valid amount greater than zero');
+      return;
+    }
+    if (!title.trim()) {
+      setError('Please enter a transaction title');
       return;
     }
     if (!accountId) {
       setError('Please select an account');
       return;
     }
-    if (type === 'TRANSFER' && !toAccountId) {
-      setError('Please select a destination account for transfer');
-      return;
+    if (type === 'TRANSFER') {
+      if (!toAccountId) {
+        setError('Please select a destination account for transfer');
+        return;
+      }
+      if (Number(toAccountId) === Number(accountId)) {
+        setError('Source and destination accounts must be different');
+        return;
+      }
     }
+
+    const payload = {
+      accountId: Number(accountId),
+      toAccountId: type === 'TRANSFER' ? Number(toAccountId) : null,
+      categoryId: type !== 'TRANSFER' && categoryId ? Number(categoryId) : null,
+      type,
+      amount: parsedAmount,
+      transactionDate,
+      title: title.trim(),
+      paymentMethod,
+      notes: notes.trim() || null
+    };
 
     setLoading(true);
     try {
-      await api.post('/transactions', {
-        accountId: Number(accountId),
-        toAccountId: type === 'TRANSFER' ? Number(toAccountId) : null,
-        categoryId: type !== 'TRANSFER' && categoryId ? Number(categoryId) : null,
-        type,
-        amount: parseFloat(amount),
-        transactionDate,
-        title,
-        paymentMethod,
-        notes
-      });
+      if (initialTransaction) {
+        await api.put(`/transactions/${initialTransaction.id}`, payload);
+      } else {
+        await api.post('/transactions', payload);
+      }
       onSuccess();
       onClose();
-      // Reset form
-      setTitle('');
-      setAmount('');
-      setNotes('');
     } catch (err: any) {
       setError(err?.message || 'Failed to save transaction');
     } finally {
@@ -106,7 +155,9 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
       <div className="bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800">
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Record Transaction</h2>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+            {isEditing ? 'Edit Transaction' : 'Record Transaction'}
+          </h2>
           <button onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
             <X className="w-5 h-5" />
           </button>
@@ -123,7 +174,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
           <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
             <button
               type="button"
-              onClick={() => setType('EXPENSE')}
+              onClick={() => handleTypeChange('EXPENSE')}
               className={`flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-lg transition-all ${
                 type === 'EXPENSE'
                   ? 'bg-red-500 text-white shadow-xs'
@@ -134,7 +185,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setType('INCOME')}
+              onClick={() => handleTypeChange('INCOME')}
               className={`flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-lg transition-all ${
                 type === 'INCOME'
                   ? 'bg-emerald-500 text-white shadow-xs'
@@ -145,7 +196,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setType('TRANSFER')}
+              onClick={() => handleTypeChange('TRANSFER')}
               className={`flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-lg transition-all ${
                 type === 'TRANSFER'
                   ? 'bg-indigo-600 text-white shadow-xs'
@@ -156,7 +207,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
             </button>
           </div>
 
-          {/* Amount and Title */}
+          {/* Amount and Date */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
@@ -165,6 +216,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
               <input
                 type="number"
                 step="0.01"
+                min="0.01"
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -213,7 +265,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
               >
                 {accounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
-                    {acc.name} (₹{acc.balance})
+                    {acc.name} ({formatINR(acc.balance)})
                   </option>
                 ))}
               </select>
@@ -226,7 +278,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
                 </label>
                 <select
                   value={toAccountId}
-                  onChange={(e) => setToAccountId(Number(e.target.value))}
+                  onChange={(e) => setToAccountId(e.target.value ? Number(e.target.value) : '')}
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
                   <option value="">Select Destination</option>
@@ -234,7 +286,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
                     .filter((acc) => acc.id !== accountId)
                     .map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.name} (₹{acc.balance})
+                        {acc.name} ({formatINR(acc.balance)})
                       </option>
                     ))}
                 </select>
@@ -249,7 +301,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
                   onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : '')}
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
-                  <option value="">Select Category</option>
+                  <option value="">Uncategorized</option>
                   {filteredCategories.map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.name}
@@ -267,7 +319,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
               </label>
               <select
                 value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
+                onChange={(e) => setPaymentMethod(e.target.value as Transaction['paymentMethod'])}
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               >
                 <option value="UPI">UPI / GooglePay / PhonePe</option>
@@ -304,7 +356,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
               disabled={loading}
               className="px-5 py-2 rounded-xl text-sm font-semibold bg-brand-600 hover:bg-brand-700 text-white shadow-md disabled:opacity-50"
             >
-              {loading ? 'Saving...' : 'Save Transaction'}
+              {loading ? 'Saving...' : isEditing ? 'Update Transaction' : 'Save Transaction'}
             </button>
           </div>
         </form>

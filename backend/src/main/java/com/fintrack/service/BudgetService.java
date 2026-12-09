@@ -6,6 +6,7 @@ import com.fintrack.entity.Budget;
 import com.fintrack.entity.Category;
 import com.fintrack.entity.Notification;
 import com.fintrack.entity.User;
+import com.fintrack.exception.BadRequestException;
 import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.repository.BudgetRepository;
 import com.fintrack.repository.CategoryRepository;
@@ -43,14 +44,14 @@ public class BudgetService {
 
     @Transactional
     public BudgetResponse createBudget(Long userId, BudgetRequest request) {
+        if (request.getEndDate().isBefore(request.getStartDate())) {
+            throw new BadRequestException("End date cannot be before start date");
+        }
+
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
-        Category category = null;
-        if (request.getCategoryId() != null) {
-            category = categoryRepository.findById(request.getCategoryId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Category not found"));
-        }
+        Category category = resolveExpenseCategory(userId, request.getCategoryId());
 
         Budget budget = Budget.builder()
                 .user(user)
@@ -62,28 +63,32 @@ public class BudgetService {
                 .endDate(request.getEndDate())
                 .build();
 
-        return calculateBudgetStatus(budgetRepository.save(budget));
+        Budget saved = budgetRepository.save(budget);
+        evaluateBudgetThresholds(user, saved, true);
+        return calculateBudgetStatus(saved);
     }
 
     @Transactional
     public BudgetResponse updateBudget(Long userId, Long budgetId, BudgetRequest request) {
+        if (request.getEndDate().isBefore(request.getStartDate())) {
+            throw new BadRequestException("End date cannot be before start date");
+        }
+
         Budget budget = budgetRepository.findByIdAndUserId(budgetId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Budget not found"));
 
-        Category category = null;
-        if (request.getCategoryId() != null) {
-            category = categoryRepository.findById(request.getCategoryId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Category not found"));
-        }
+        Category category = resolveExpenseCategory(userId, request.getCategoryId());
 
         budget.setName(request.getName().trim());
         budget.setCategory(category);
         budget.setAmount(request.getAmount());
-        budget.setPeriod(request.getPeriod());
+        budget.setPeriod(request.getPeriod() != null ? request.getPeriod() : Budget.BudgetPeriod.MONTHLY);
         budget.setStartDate(request.getStartDate());
         budget.setEndDate(request.getEndDate());
 
-        return calculateBudgetStatus(budgetRepository.save(budget));
+        Budget saved = budgetRepository.save(budget);
+        evaluateBudgetThresholds(budget.getUser(), saved, true);
+        return calculateBudgetStatus(saved);
     }
 
     @Transactional
@@ -95,6 +100,16 @@ public class BudgetService {
 
     @Transactional
     public void checkBudgetsOnExpense(Long userId, BigDecimal expenseAmount, LocalDate txDate, Category category) {
+        syncBudgetsForExpense(userId, txDate, category, true);
+    }
+
+    @Transactional
+    public void syncBudgetsAfterExpenseChange(Long userId, LocalDate txDate, Category category) {
+        syncBudgetsForExpense(userId, txDate, category, true);
+    }
+
+    private void syncBudgetsForExpense(Long userId, LocalDate txDate, Category category, boolean notifyOnThreshold) {
+        if (txDate == null) return;
         List<Budget> activeBudgets = budgetRepository.findActiveBudgets(userId, txDate);
         User user = userRepository.findById(userId).orElse(null);
         if (user == null) return;
@@ -102,71 +117,118 @@ public class BudgetService {
         for (Budget b : activeBudgets) {
             // Match overall budget (category is null) or specific category
             if (b.getCategory() == null || (category != null && b.getCategory().getId().equals(category.getId()))) {
-                BigDecimal totalSpent;
-                if (b.getCategory() == null) {
-                    totalSpent = transactionRepository.sumAmountByUserIdAndTypeAndDateRange(
-                            userId, com.fintrack.entity.Transaction.TransactionType.EXPENSE, b.getStartDate(), b.getEndDate());
-                } else {
-                    totalSpent = transactionRepository.sumExpenseByCategoryAndDateRange(
-                            userId, b.getCategory().getId(), b.getStartDate(), b.getEndDate());
-                }
-
-                if (b.getAmount().compareTo(BigDecimal.ZERO) > 0) {
-                    double percentage = totalSpent.divide(b.getAmount(), 4, RoundingMode.HALF_UP).doubleValue() * 100.0;
-
-                    if (percentage >= 100.0 && !b.isNotified100()) {
-                        b.setNotified100(true);
-                        notificationService.createNotification(
-                                user,
-                                "Budget Exceeded: " + b.getName(),
-                                "You have exceeded 100% of your budget for " + b.getName() + ". Total spent: ₹" + totalSpent,
-                                Notification.NotificationType.BUDGET_EXCEEDED,
-                                "/budgets"
-                        );
-                        budgetRepository.save(b);
-                    } else if (percentage >= 90.0 && !b.isNotified90() && !b.isNotified100()) {
-                        b.setNotified90(true);
-                        notificationService.createNotification(
-                                user,
-                                "Budget Warning (90%): " + b.getName(),
-                                "You have reached 90% of your budget for " + b.getName() + " (" + String.format("%.1f", percentage) + "%).",
-                                Notification.NotificationType.BUDGET_WARNING,
-                                "/budgets"
-                        );
-                        budgetRepository.save(b);
-                    } else if (percentage >= 75.0 && !b.isNotified75() && !b.isNotified90() && !b.isNotified100()) {
-                        b.setNotified75(true);
-                        notificationService.createNotification(
-                                user,
-                                "Budget Warning (75%): " + b.getName(),
-                                "You have used 75% of your budget for " + b.getName() + " (" + String.format("%.1f", percentage) + "%).",
-                                Notification.NotificationType.BUDGET_WARNING,
-                                "/budgets"
-                        );
-                        budgetRepository.save(b);
-                    }
-                }
+                evaluateBudgetThresholds(user, b, notifyOnThreshold);
             }
         }
     }
 
-    public BudgetResponse calculateBudgetStatus(Budget budget) {
-        BigDecimal spent;
+    private void evaluateBudgetThresholds(User user, Budget b, boolean notifyOnThreshold) {
+        if (b.getAmount().compareTo(BigDecimal.ZERO) <= 0) return;
+
+        BigDecimal totalSpent = computeBudgetSpent(user.getId(), b);
+        double percentage = totalSpent.divide(b.getAmount(), 4, RoundingMode.HALF_UP).doubleValue() * 100.0;
+        boolean dirty = false;
+
+        if (percentage < 75.0) {
+            if (b.isNotified75() || b.isNotified90() || b.isNotified100()) {
+                b.setNotified75(false);
+                b.setNotified90(false);
+                b.setNotified100(false);
+                dirty = true;
+            }
+        } else if (percentage < 90.0) {
+            if (b.isNotified90() || b.isNotified100()) {
+                b.setNotified90(false);
+                b.setNotified100(false);
+                dirty = true;
+            }
+            if (!b.isNotified75()) {
+                b.setNotified75(true);
+                dirty = true;
+                if (notifyOnThreshold) {
+                    notificationService.createNotification(
+                            user,
+                            "Budget Warning (75%): " + b.getName(),
+                            "You have used 75% of your budget for " + b.getName() + " (" + String.format("%.1f", percentage) + "%).",
+                            Notification.NotificationType.BUDGET_WARNING,
+                            "/budgets"
+                    );
+                }
+            }
+        } else if (percentage < 100.0) {
+            if (b.isNotified100()) {
+                b.setNotified100(false);
+                dirty = true;
+            }
+            if (!b.isNotified90()) {
+                b.setNotified90(true);
+                b.setNotified75(true);
+                dirty = true;
+                if (notifyOnThreshold) {
+                    notificationService.createNotification(
+                            user,
+                            "Budget Warning (90%): " + b.getName(),
+                            "You have reached 90% of your budget for " + b.getName() + " (" + String.format("%.1f", percentage) + "%).",
+                            Notification.NotificationType.BUDGET_WARNING,
+                            "/budgets"
+                    );
+                }
+            }
+        } else {
+            if (!b.isNotified100()) {
+                b.setNotified100(true);
+                b.setNotified90(true);
+                b.setNotified75(true);
+                dirty = true;
+                if (notifyOnThreshold) {
+                    notificationService.createNotification(
+                            user,
+                            "Budget Exceeded: " + b.getName(),
+                            "You have exceeded 100% of your budget for " + b.getName() + ". Total spent: ₹" + totalSpent,
+                            Notification.NotificationType.BUDGET_EXCEEDED,
+                            "/budgets"
+                    );
+                }
+            }
+        }
+
+        if (dirty) {
+            budgetRepository.save(b);
+        }
+    }
+
+    private BigDecimal computeBudgetSpent(Long userId, Budget budget) {
         if (budget.getCategory() == null) {
-            spent = transactionRepository.sumAmountByUserIdAndTypeAndDateRange(
-                    budget.getUser().getId(),
+            return transactionRepository.sumAmountByUserIdAndTypeAndDateRange(
+                    userId,
                     com.fintrack.entity.Transaction.TransactionType.EXPENSE,
                     budget.getStartDate(),
                     budget.getEndDate()
             );
-        } else {
-            spent = transactionRepository.sumExpenseByCategoryAndDateRange(
-                    budget.getUser().getId(),
-                    budget.getCategory().getId(),
-                    budget.getStartDate(),
-                    budget.getEndDate()
-            );
         }
+        return transactionRepository.sumExpenseByCategoryAndDateRange(
+                userId,
+                budget.getCategory().getId(),
+                budget.getStartDate(),
+                budget.getEndDate()
+        );
+    }
+
+    private Category resolveExpenseCategory(Long userId, Long categoryId) {
+        if (categoryId == null) return null;
+        Category category = categoryRepository.findById(categoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Category not found"));
+        if (category.getUser() != null && !category.getUser().getId().equals(userId)) {
+            throw new ResourceNotFoundException("Category not found");
+        }
+        if (category.getType() != Category.CategoryType.EXPENSE) {
+            throw new BadRequestException("Budget category must be an expense category");
+        }
+        return category;
+    }
+
+    public BudgetResponse calculateBudgetStatus(Budget budget) {
+        BigDecimal spent = computeBudgetSpent(budget.getUser().getId(), budget);
 
         BigDecimal remaining = budget.getAmount().subtract(spent);
         double percentage = budget.getAmount().compareTo(BigDecimal.ZERO) > 0
@@ -188,7 +250,7 @@ public class BudgetService {
                 .amount(budget.getAmount())
                 .spent(spent)
                 .remaining(remaining)
-                .percentageSpent(Math.min(percentage, 100.0)) // Cap visual progress bar or indicate overspend
+                .percentageSpent(Math.round(percentage * 10.0) / 10.0)
                 .period(budget.getPeriod())
                 .startDate(budget.getStartDate())
                 .endDate(budget.getEndDate())

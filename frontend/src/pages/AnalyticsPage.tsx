@@ -12,19 +12,24 @@ import {
   Cell
 } from 'recharts';
 import api from '../services/api';
-import { formatINR, formatDate } from '../utils/formatters';
+import { formatINR, downloadTransactionsCsv, getTodayDateInputValue } from '../utils/formatters';
+import { useOutletContext } from 'react-router-dom';
 
 export const AnalyticsPage: React.FC = () => {
+  const outletContext = useOutletContext<{ refreshKey?: number } | undefined>();
+  const refreshKey = outletContext?.refreshKey ?? 0;
+
   const [report, setReport] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [startDate, setStartDate] = useState(
-    new Date(new Date().getFullYear(), 0, 1).toISOString().split('T')[0]
-  );
-  const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-01-01`;
+  });
+  const [endDate, setEndDate] = useState(getTodayDateInputValue());
 
   useEffect(() => {
     fetchReport();
-  }, [startDate, endDate]);
+  }, [startDate, endDate, refreshKey]);
 
   const fetchReport = async () => {
     try {
@@ -42,8 +47,12 @@ export const AnalyticsPage: React.FC = () => {
     }
   };
 
-  const handleExportCsv = () => {
-    window.open(`${api.defaults.baseURL}/analytics/export/csv?startDate=${startDate}&endDate=${endDate}`, '_blank');
+  const handleExportCsv = async () => {
+    try {
+      await downloadTransactionsCsv({ startDate, endDate });
+    } catch (e: any) {
+      alert(e?.message || 'Failed to export CSV');
+    }
   };
 
   return (

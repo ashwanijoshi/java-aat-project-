@@ -1,10 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, PieChart, AlertTriangle, CheckCircle, Trash2 } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../services/api';
 import { Budget, Category } from '../types';
 import { formatINR, formatDate } from '../utils/formatters';
 
 export const BudgetsPage: React.FC = () => {
+  const outletContext = useOutletContext<{ refreshKey?: number } | undefined>();
+  const refreshKey = outletContext?.refreshKey ?? 0;
+
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -14,17 +18,25 @@ export const BudgetsPage: React.FC = () => {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState<string>('');
-  const [startDate, setStartDate] = useState(
-    new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]
-  );
-  const [endDate, setEndDate] = useState(
-    new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().split('T')[0]
-  );
+  const [startDate, setStartDate] = useState(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}-01`;
+  });
+  const [endDate, setEndDate] = useState(() => {
+    const now = new Date();
+    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    const y = lastDay.getFullYear();
+    const m = String(lastDay.getMonth() + 1).padStart(2, '0');
+    const d = String(lastDay.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  });
 
   useEffect(() => {
     fetchBudgets();
     fetchCategories();
-  }, []);
+  }, [refreshKey]);
 
   const fetchBudgets = async () => {
     try {

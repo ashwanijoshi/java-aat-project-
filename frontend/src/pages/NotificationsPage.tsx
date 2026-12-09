@@ -1,16 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, CheckCheck, AlertCircle, Calendar, Target } from 'lucide-react';
+import { Bell, CheckCheck } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../services/api';
 import { AppNotification } from '../types';
 import { formatDate } from '../utils/formatters';
 
 export const NotificationsPage: React.FC = () => {
+  const outletContext = useOutletContext<{ refreshKey?: number; triggerRefresh?: () => void } | undefined>();
+  const refreshKey = outletContext?.refreshKey ?? 0;
+  const triggerRefresh = outletContext?.triggerRefresh;
+
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchNotifications();
-  }, []);
+  }, [refreshKey]);
 
   const fetchNotifications = async () => {
     try {
@@ -30,6 +35,7 @@ export const NotificationsPage: React.FC = () => {
       setNotifications(prev =>
         prev.map(n => (n.id === id ? { ...n, read: true } : n))
       );
+      triggerRefresh?.();
     } catch (e) {}
   };
 
@@ -37,6 +43,7 @@ export const NotificationsPage: React.FC = () => {
     try {
       await api.patch('/notifications/mark-all-read');
       setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+      triggerRefresh?.();
     } catch (e) {}
   };
 

@@ -261,8 +261,8 @@ export const DashboardPage: React.FC = () => {
                 </div>
 
                 <div className="space-y-2 mt-2">
-                  {data.topSpendingCategories.slice(0, 4).map((cat) => (
-                    <div key={cat.categoryId} className="flex items-center justify-between text-xs">
+                  {data.topSpendingCategories.slice(0, 4).map((cat, idx) => (
+                    <div key={cat.categoryId ?? `uncat-${idx}`} className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2 truncate">
                         <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: cat.color }} />
                         <span className="truncate text-slate-700 dark:text-slate-300 font-medium">{cat.categoryName}</span>

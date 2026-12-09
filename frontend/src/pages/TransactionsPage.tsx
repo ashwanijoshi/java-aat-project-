@@ -1,46 +1,60 @@
 import React, { useState, useEffect } from 'react';
 import {
   Search,
-  Filter,
   Plus,
-  ArrowUpDown,
   Download,
   Trash2,
-  Calendar,
-  Layers,
+  Pencil,
   ArrowDownRight,
   ArrowUpRight,
   Repeat
 } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../services/api';
 import { Transaction, Category, Account } from '../types';
-import { formatINR, formatDate } from '../utils/formatters';
+import { formatINR, formatDate, downloadTransactionsCsv } from '../utils/formatters';
 import { QuickTransactionModal } from '../components/transactions/QuickTransactionModal';
 
+interface OutletContextType {
+  refreshKey?: number;
+  triggerRefresh?: () => void;
+}
+
 export const TransactionsPage: React.FC = () => {
+  const outletContext = useOutletContext<OutletContextType | undefined>();
+  const refreshKey = outletContext?.refreshKey ?? 0;
+  const triggerRefresh = outletContext?.triggerRefresh;
+
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [categoryId, setCategoryId] = useState<string>('');
+  const [accountId, setAccountId] = useState<string>('');
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [totalElements, setTotalElements] = useState(0);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
 
   useEffect(() => {
-    fetchCategories();
-  }, []);
+    fetchFilterOptions();
+  }, [refreshKey]);
 
   useEffect(() => {
     fetchTransactions();
-  }, [search, typeFilter, categoryId, page]);
+  }, [search, typeFilter, categoryId, accountId, page, refreshKey]);
 
-  const fetchCategories = async () => {
+  const fetchFilterOptions = async () => {
     try {
-      const res: any = await api.get('/categories');
-      if (res.success) setCategories(res.data);
+      const [catRes, accRes]: any = await Promise.all([
+        api.get('/categories'),
+        api.get('/accounts')
+      ]);
+      if (catRes.success) setCategories(catRes.data);
+      if (accRes.success) setAccounts(accRes.data);
     } catch (e) {}
   };
 
@@ -56,6 +70,7 @@ export const TransactionsPage: React.FC = () => {
       if (search) params.search = search;
       if (typeFilter) params.type = typeFilter;
       if (categoryId) params.categoryId = categoryId;
+      if (accountId) params.accountId = accountId;
 
       const res: any = await api.get('/transactions', { params });
       if (res.success) {
@@ -76,14 +91,19 @@ export const TransactionsPage: React.FC = () => {
     }
     try {
       await api.delete(`/transactions/${id}`);
-      fetchTransactions();
+      await fetchTransactions();
+      triggerRefresh?.();
     } catch (e: any) {
       alert(e?.message || 'Failed to delete transaction');
     }
   };
 
-  const handleExportCsv = () => {
-    window.open(`${api.defaults.baseURL}/analytics/export/csv`, '_blank');
+  const handleExportCsv = async () => {
+    try {
+      await downloadTransactionsCsv();
+    } catch (e: any) {
+      alert(e?.message || 'Failed to export CSV');
+    }
   };
 
   return (
@@ -106,7 +126,10 @@ export const TransactionsPage: React.FC = () => {
             <Download className="w-4 h-4" /> Export CSV
           </button>
           <button
-            onClick={() => setModalOpen(true)}
+            onClick={() => {
+              setEditingTx(null);
+              setModalOpen(true);
+            }}
             className="flex items-center gap-2 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-semibold shadow-sm"
           >
             <Plus className="w-4 h-4" /> Add Transaction
@@ -159,6 +182,23 @@ export const TransactionsPage: React.FC = () => {
             {categories.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
+              </option>
+            ))}
+          </select>
+
+          {/* Account Filter */}
+          <select
+            value={accountId}
+            onChange={(e) => {
+              setAccountId(e.target.value);
+              setPage(0);
+            }}
+            className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none"
+          >
+            <option value="">All Accounts</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
               </option>
             ))}
           </select>
@@ -237,13 +277,25 @@ export const TransactionsPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-6 py-4 text-center">
-                      <button
-                        onClick={() => handleDelete(tx.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
-                        title="Delete Transaction"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          onClick={() => {
+                            setEditingTx(tx);
+                            setModalOpen(true);
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-brand-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                          title="Edit Transaction"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(tx.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                          title="Delete Transaction"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -286,8 +338,15 @@ export const TransactionsPage: React.FC = () => {
 
       <QuickTransactionModal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        onSuccess={fetchTransactions}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingTx(null);
+        }}
+        onSuccess={() => {
+          fetchTransactions();
+          triggerRefresh?.();
+        }}
+        initialTransaction={editingTx}
       />
     </div>
   );

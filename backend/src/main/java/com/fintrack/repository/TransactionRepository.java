@@ -39,19 +39,19 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
                                                 @Param("startDate") LocalDate startDate,
                                                 @Param("endDate") LocalDate endDate);
 
-    @Query("SELECT t.category.id, t.category.name, t.category.color, SUM(t.amount) " +
-           "FROM Transaction t " +
+    @Query("SELECT c.id, COALESCE(c.name, 'Uncategorized'), COALESCE(c.color, '#64748B'), SUM(t.amount) " +
+           "FROM Transaction t LEFT JOIN t.category c " +
            "WHERE t.user.id = :userId AND t.type = 'EXPENSE' AND t.transactionDate BETWEEN :startDate AND :endDate " +
-           "GROUP BY t.category.id, t.category.name, t.category.color " +
+           "GROUP BY c.id, c.name, c.color " +
            "ORDER BY SUM(t.amount) DESC")
     List<Object[]> findCategoryExpenseSummary(@Param("userId") Long userId,
                                               @Param("startDate") LocalDate startDate,
                                               @Param("endDate") LocalDate endDate);
 
-    @Query("SELECT t.category.id, t.category.name, t.category.color, SUM(t.amount) " +
-           "FROM Transaction t " +
+    @Query("SELECT c.id, COALESCE(c.name, 'Uncategorized'), COALESCE(c.color, '#64748B'), SUM(t.amount) " +
+           "FROM Transaction t LEFT JOIN t.category c " +
            "WHERE t.user.id = :userId AND t.type = 'INCOME' AND t.transactionDate BETWEEN :startDate AND :endDate " +
-           "GROUP BY t.category.id, t.category.name, t.category.color " +
+           "GROUP BY c.id, c.name, c.color " +
            "ORDER BY SUM(t.amount) DESC")
     List<Object[]> findCategoryIncomeSummary(@Param("userId") Long userId,
                                              @Param("startDate") LocalDate startDate,
